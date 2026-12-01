@@ -10,6 +10,8 @@
 # 23-Jul-2021 jdw Make PubChemIndexCacheProvider a subclass of StashableBase()
 #  2-Mar-2023 aae Return correct status from Single proc
 #  8-Apr-2025 dwp Let MultiProc handle chunking; add more logging to debug slowness on west coast
+#  1-Dec-2026 dwp updateMissing() option skipUnmatchedHours: don't search again definitions searched without
+#                 a match within that many hours (so a retry resumes instead of repeating every search)
 #
 ##
 __docformat__ = "google en"
@@ -289,7 +291,7 @@ class PubChemIndexCacheProvider(StashableBase):
         # --
         return numUpd
 
-    def updateMissing(self, expireDays=0, fetchLimit=None, updateUnmatched=True, numProcChemComp=8, numProc=2, **kwargs):
+    def updateMissing(self, expireDays=0, fetchLimit=None, updateUnmatched=True, numProcChemComp=8, numProc=2, *, skipUnmatchedHours=0, **kwargs):  # pylint: disable=too-many-arguments
         """Update match index from object store
 
         Args:
@@ -298,6 +300,8 @@ class PubChemIndexCacheProvider(StashableBase):
             updateUnmatched (bool): Previously unmatched search definitions will be retried on update (default=True)
             numProcChemComp (int): for rebuilding local ChemComp indices the number processors to apply (default=8)
             numProc (int): for rebuilding local PubChem indices the number processors to apply (default=2)
+            skipUnmatchedHours (float): with updateUnmatched, don't search again definitions that were searched without
+                a match within this many hours, e.g. on a retry of a failed update (default=0, search all unmatched again)
 
         Returns:
             bool: True for success or False otherwise
@@ -329,7 +333,7 @@ class PubChemIndexCacheProvider(StashableBase):
             # Index of target of local chemical component and BIRD identifiers
             sourceIdList = sorted(ccIdxD.keys())
             logger.info("Reloading chemical reference data (expireDays %r, updateUnmatched %r)", expireDays, updateUnmatched)
-            matchedIdList = self.__getMatchIndexIds(searchIdxD, expireDays=expireDays, updateUnmatched=updateUnmatched)
+            matchedIdList = self.__getMatchIndexIds(searchIdxD, expireDays=expireDays, updateUnmatched=updateUnmatched, skipUnmatchedHours=skipUnmatchedHours)
             # --
             logger.info("Starting matched reference identifier count (%d) ", len(matchedIdList))
             updateIdList = sorted(set(sourceIdList) - set(matchedIdList))
@@ -437,7 +441,7 @@ class PubChemIndexCacheProvider(StashableBase):
 
     #
     # -- Extract current data from object store --
-    def __getMatchIndexIds(self, searchIdxD, expireDays=0, updateUnmatched=True):
+    def __getMatchIndexIds(self, searchIdxD, expireDays=0, updateUnmatched=True, skipUnmatchedHours=0):
         """Get CCD/BIRD reference data identifiers in the current match index subject to an
            expiration interval (i.e. not matched or older than deltaDays).
 
@@ -445,6 +449,8 @@ class PubChemIndexCacheProvider(StashableBase):
             searchIdxD (dict): CCD/BIRD search index dictionary
             expireDays (int, optional): expiration interval in days. Defaults to 0 (no expiration).
             updateUnmatched (bool, optional): include only matched identifiers (i.e. exclude any tried but unmatched cases)
+            skipUnmatchedHours (float, optional): with updateUnmatched, also include unmatched identifiers tried within
+                this many hours, so they aren't searched again. Defaults to 0 (none).
 
         Returns:
             (list): chemical component/BIRD reference identifier list
@@ -455,7 +461,12 @@ class PubChemIndexCacheProvider(StashableBase):
             tS = tU.getTimestamp(useUtc=True, before={"days": expireDays})
             selectD.update({"rcsb_latest_update": {"$lt": tU.getDateTimeObj(tS)}})
         #
-        if updateUnmatched:
+        if updateUnmatched and skipUnmatchedHours > 0:
+            # Return cases with an existing correspondence, plus unmatched cases searched within skipUnmatchedHours
+            tU = TimeUtil()
+            tS = tU.getTimestamp(useUtc=True, before={"hours": skipUnmatchedHours})
+            selectD.update({"$or": [{"matched_ids": {"$exists": True}}, {"rcsb_last_update": {"$gte": tU.getDateTimeObj(tS)}}]})
+        elif updateUnmatched:
             # Return only cases with an existing correspondence
             selectD.update({"matched_ids": {"$exists": True}})
         matchD = self.__getReferenceData(self.__databaseName, self.__matchIndexCollectionName, selectD=selectD if selectD else None)
