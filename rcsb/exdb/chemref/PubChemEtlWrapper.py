@@ -5,6 +5,7 @@
 #
 # Updates:
 #  14-Mar-2023 aae Updates to use multiprocess count
+#   1-Dec-2026 dwp updateMatchedData() passes maxFailCount/maxFailFraction; updateIndex() passes skipUnmatchedHours
 #
 ##
 __docformat__ = "google en"
@@ -121,6 +122,8 @@ class PubChemEtlWrapper(object):
             exportPath(str, optional): path to export raw PubChem search results  (default: None)
             numProcChemComp (int, optional):  number processors to include in multiprocessing mode for ChemComp indices (default: 8)
             numProc (int, optional):  number processors to include in multiprocessing mode for PubChem (default: 2)
+            skipUnmatchedHours (float, optional): don't search again definitions that were searched without a match
+                within this many hours, e.g. on a retry of a failed update (default: 0, search all unmatched again)
 
             Returns:
                 (bool): True for success or False otherwise
@@ -136,6 +139,7 @@ class PubChemEtlWrapper(object):
             expireDays = kwargs.get("expireDays", 0)
             numProcChemComp = kwargs.get("numProcChemComp", 8)
             numProc = kwargs.get("numProc", 2)
+            skipUnmatchedHours = kwargs.get("skipUnmatchedHours", 0)
 
             #  -- Update/create mapping index cache  ---
             ok = self.__pcicP.updateMissing(
@@ -149,6 +153,7 @@ class PubChemEtlWrapper(object):
                 fetchLimit=fetchLimit,
                 numProcChemComp=numProcChemComp,
                 numProc=numProc,
+                skipUnmatchedHours=skipUnmatchedHours,
             )
         except Exception as e:
             logger.exception("Failing with %s", str(e))
@@ -198,8 +203,15 @@ class PubChemEtlWrapper(object):
             logger.exception("Failing with %s", str(e))
         return ok
 
-    def updateMatchedData(self, exportRaw=False, numProc=2):
+    def updateMatchedData(self, exportRaw=False, numProc=2, maxFailCount=0, maxFailFraction=0.0):
         """Update PubChem reference data using matched compound identifiers in the current index.
+
+        Args:
+            exportRaw (bool, optional): store raw fetched data in the cache directory. Defaults to False.
+            numProc (int, optional): number of processors to use. Defaults to 2.
+            maxFailCount (int, optional): number of failed fetches to tolerate. Defaults to 0.
+            maxFailFraction (float, optional): fraction of the missing identifiers whose fetch may fail; the larger
+                of this and maxFailCount applies. Defaults to 0.0.
 
         Returns:
             (bool): True for success or False otherwise
@@ -208,7 +220,7 @@ class PubChemEtlWrapper(object):
         try:
             pcidList = self.getMatches()
             exportPath = self.__dirPath if exportRaw else None
-            ok, failList = self.__pcdcP.updateMissing(pcidList, exportPath=exportPath, numProc=numProc)
+            ok, failList = self.__pcdcP.updateMissing(pcidList, exportPath=exportPath, numProc=numProc, maxFailCount=maxFailCount, maxFailFraction=maxFailFraction)
             if failList:
                 logger.info("No data updated for %r", failList)
         except Exception as e:

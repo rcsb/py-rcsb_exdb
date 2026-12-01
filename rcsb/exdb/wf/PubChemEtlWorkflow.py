@@ -7,6 +7,9 @@
 #  Updates:
 #  13-Mar-2023 aae Updates to use multiprocess count, disable git stash testing
 #   1-Jun-2023 aae Don't back up resources to GitHub during cache update workflows
+#   1-Dec-2026 dwp updateMatchedIndex() skips definitions searched without a match in the last 24 hours (so a
+#                  retry resumes); updateMatchedData() tolerates a few failed fetches (max(10, 1%));
+#                  docstrings give the actual numProc default (4)
 ##
 __docformat__ = "google en"
 __author__ = "John Westbrook"
@@ -150,9 +153,12 @@ class PubChemEtlWorkflow(object):
             rebuildChemIndices (bool, optional): rebuild indices from source (default: False)
             exportPath (str, optional): path to export raw PubChem search results  (default: None)
             numProcChemComp (int, optional):  number processors to include in multiprocessing mode (default: 8)
-            numProc (int, optional):  number processors to include in multiprocessing mode (default: 2)
+            numProc (int, optional):  number processors to include in multiprocessing mode (default: 4)
             useStash (bool, optional):  should stash (Buildlocker) be updated? (default: True)
             useGit (bool, optional):  should stash (GitHub) be updated? (default: True)
+            skipUnmatchedHours (float, optional): don't search again definitions that were searched without a match
+                within this many hours, so a retry of a failed update resumes instead of repeating every search
+                (default: 24; 0 searches all unmatched definitions again)
 
         Returns:
             (bool): True for success or False otherwise
@@ -170,6 +176,7 @@ class PubChemEtlWorkflow(object):
             exportPath = kwargs.get("exportPath", None)
             useStash = kwargs.get("useStash", True)
             useGit = kwargs.get("useGit", False)
+            skipUnmatchedHours = kwargs.get("skipUnmatchedHours", 24)
             #
             pcewP = PubChemEtlWrapper(self.__cfgOb, self.__cachePath, stashRemotePrefix=self.__stashRemotePrefix)
             ok1 = pcewP.updateIndex(
@@ -180,6 +187,7 @@ class PubChemEtlWorkflow(object):
                 rebuildChemIndices=rebuildChemIndices,
                 numProcChemComp=numProcChemComp,
                 numProc=numProc,
+                skipUnmatchedHours=skipUnmatchedHours,
             )
             logger.info("updateIndex completed with status %r", ok1)
             ok2 = pcewP.dump(contentType="index")
@@ -199,9 +207,12 @@ class PubChemEtlWorkflow(object):
         related identifiers for corresponding components and BIRD chemical definitions.
 
         Args:
-            numProc(int):  number processors to include in multiprocessing mode (default: 2)
+            numProc(int):  number processors to include in multiprocessing mode (default: 4)
             useStash(bool):  should stash (Buildlocker) be updated? (default: True)
             useGit(bool):  should stash (GitHub) be updated? (default: True)
+            maxFailCount (int): number of failed PubChem data fetches to tolerate (default: 10)
+            maxFailFraction (float): fraction of the fetched identifiers that may fail; the larger of this and
+                maxFailCount applies (default: 0.01). Tolerated failures are logged and fetched again next update.
 
         Returns:
             (bool): True for success or False otherwise
@@ -212,9 +223,11 @@ class PubChemEtlWorkflow(object):
             numProc = kwargs.get("numProc", 4)
             useStash = kwargs.get("useStash", True)
             useGit = kwargs.get("useGit", False)
+            maxFailCount = kwargs.get("maxFailCount", 10)
+            maxFailFraction = kwargs.get("maxFailFraction", 0.01)
             #
             pcewP = PubChemEtlWrapper(self.__cfgOb, self.__cachePath, stashRemotePrefix=self.__stashRemotePrefix)
-            ok1 = pcewP.updateMatchedData(numProc=numProc)
+            ok1 = pcewP.updateMatchedData(numProc=numProc, maxFailCount=maxFailCount, maxFailFraction=maxFailFraction)
             logger.info("PubChemEtlWrapper.updateMatchedData completed with status %r", ok1)
             ok2 = pcewP.dump(contentType="data")
             logger.info("PubChemEtlWrapper.dump 'data' completed with status %r", ok2)

@@ -126,3 +126,6 @@
                   and propagate fetch failures (rather than reporting them as empty result sets) in ObjectExtractor,
                   PolymerEntityExtractor and LigandNeighborMappingExtractor; don't cache a failed ObjectExtractor selection;
                   ObjectExtractor takes its paged-fetch defaults from the configuration (MONGO_DB_FETCH_*)
+1-Dec-2026 V1.40 PubChem update: tolerate a few failed reference data fetches (max(10, 1%), retried next update),
+                  resume the match search on a retry (skip definitions searched without a match in the last 24 h),
+                  and stop getRelatedMapping() from dropping identifiers after a PubChem ID without reference data

@@ -9,6 +9,8 @@
 # 16-Jul-2020 jdw separate index and reference data management.
 # 23-Jul-2021 jdw Make PubChemDataCacheProvider a subclass of StashableBase()
 # 15-Mar-2023 aae Update default numProc to 2
+#  1-Dec-2026 dwp updateMissing() can tolerate a few failed fetches (maxFailCount/maxFailFraction);
+#                 getRelatedMapping() no longer stops at the first PubChem ID without reference data
 #
 ##
 __docformat__ = "google en"
@@ -229,7 +231,7 @@ class PubChemDataCacheProvider(StashableBase):
         # --
         return numUpd
 
-    def updateMissing(self, idList, exportPath=None, numProc=2, chunkSize=5):
+    def updateMissing(self, idList, exportPath=None, numProc=2, chunkSize=5, *, maxFailCount=0, maxFailFraction=0.0):  # pylint: disable=too-many-arguments
         """Fetch and load reference data for any missing PubChem ID codes in the input list.
 
         Args:
@@ -237,6 +239,10 @@ class PubChemDataCacheProvider(StashableBase):
             numProc (int, optional): number of processor to use. Defaults to 2.
             chunkSize (int, optional): chunk size between data store updates. Defaults to 5.
             exportPath (str, optional): store raw fetched data in this path. Defaults to None.
+            maxFailCount (int, optional): number of failed fetches to tolerate (still reported as success). Defaults to 0.
+            maxFailFraction (float, optional): fraction of the missing identifiers whose fetch may fail (still reported
+                as success); the larger of this and maxFailCount applies. Defaults to 0.0.
+                Tolerated failures stay missing from the object store, so the next update fetches them again.
 
         Returns:
             (bool, list): status flag, list of failed identifiers
@@ -246,6 +252,16 @@ class PubChemDataCacheProvider(StashableBase):
         if missS:
             logger.info("Loading (%d) missing identifiers", len(missS))
             ok, failList = self.load(list(missS), numProc=numProc, chunkSize=chunkSize, exportPath=exportPath)
+            maxFail = max(maxFailCount, int(maxFailFraction * len(missS)))
+            if not ok and failList and len(failList) <= maxFail:
+                logger.warning(
+                    "Fetch failed for %d of %d missing identifiers (tolerating up to %d; they will be retried on the next update): %r",
+                    len(failList),
+                    len(missS),
+                    maxFail,
+                    sorted(failList),
+                )
+                ok = True
         else:
             logger.info("No missing identifier - nothing to load")
             ok = True
@@ -309,7 +325,7 @@ class PubChemDataCacheProvider(StashableBase):
                     xD = {}
                 #
                 mD = {}
-                logger.debug("%s (%s) xrefs %r", pcid, xrefD[pcid]["cid"], xD)
+                logger.debug("%s (%s) xrefs %r", pcid, xrefD.get(pcid, {}).get("cid"), xD)
                 for rNm, rIdL in xD.items():
                     mD[rNm] = rIdL
                 retD[pcid] = mD
