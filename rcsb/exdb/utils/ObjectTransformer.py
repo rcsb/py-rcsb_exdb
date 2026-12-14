@@ -44,8 +44,12 @@ class ObjectTransformer(object):
         updateId = kwargs.get("updateId", tU.getCurrentWeekSignature())
         #
         docSelectList = self.__selectObjectIds(databaseName, collectionName, selectionQueryD)
-        docSelectList = docSelectList[:fetchLimit] if fetchLimit else docSelectList
-        ok = self.__transform(databaseName, collectionName, docSelectList)
+        if docSelectList is None:
+            # The selection failed (as distinct from selecting no documents) - record the failure.
+            ok = False
+        else:
+            docSelectList = docSelectList[:fetchLimit] if fetchLimit else docSelectList
+            ok = self.__transform(databaseName, collectionName, docSelectList)
         #
         okS = True
         if updateId:
@@ -53,21 +57,28 @@ class ObjectTransformer(object):
         return ok and okS
 
     def __selectObjectIds(self, databaseName, collectionName, selectionQueryD):
-        """Return a list of object identifiers for the input selection query."""
+        """Return a list of object identifiers for the input selection query (None if the selection fails)."""
+        dL = None
         try:
             with Connection(cfgOb=self.__cfgOb, resourceName=self.__resourceName) as client:
                 mg = MongoDbUtil(client)
-                if mg.collectionExists(databaseName, collectionName):
+                if not mg.collectionExists(databaseName, collectionName):
+                    logger.error("Could not confirm collection %s %s exists", databaseName, collectionName)
+                else:
                     logger.info("%s %s document count is %d", databaseName, collectionName, mg.count(databaseName, collectionName))
                     qD = {}
                     if selectionQueryD:
                         qD.update(selectionQueryD)
                     selectL = ["_id"]
                     dL = mg.fetch(databaseName, collectionName, selectL, queryD=qD)
-                    logger.info("Selection %r fetch result count %d", selectL, len(dL))
+                    if dL is None:
+                        logger.error("Selection %r fetch failed for %s %s", selectL, databaseName, collectionName)
+                    else:
+                        logger.info("Selection %r fetch result count %d", selectL, len(dL))
 
         except Exception as e:
             logger.exception("Failing with %s", str(e))
+            return None
         return dL
         #
 
